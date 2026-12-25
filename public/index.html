@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="description" content="Sky Striker Ace — Best-of-3 3D Action Duel featuring Kagari, Shizuku, Hayate, Kaina, and =Zero." />
+  <title>Sky Striker Ace — BO3 3D Action Duel</title>
+  <style>
+    /* Critical loading screen styles so 0% loader appears instantaneously even on slow connections */
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #071122; touch-action: none; -webkit-user-select: none; user-select: none; }
+    body.is-loading #stage-canvas, body.is-loading #menu-overlay { opacity: 0; pointer-events: none; }
+    #stage-canvas, #menu-overlay { transition: opacity 0.42s ease; }
+    #loading-screen {
+      position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center;
+      padding: 24px; background: radial-gradient(circle at 50% 35%, #112447 0%, #071122 72%);
+      color: #f0f7ff; font-family: 'Chakra Petch', system-ui, -apple-system, sans-serif;
+      transition: opacity 0.45s ease, visibility 0.45s ease; touch-action: none;
+    }
+    #loading-screen.fade-out { opacity: 0; visibility: hidden; pointer-events: none; }
+    .load-card { width: min(380px, 100%); text-align: center; }
+    .load-title { margin: 0 0 6px; font-size: clamp(22px, 5vw, 32px); letter-spacing: 0.16em; text-shadow: 0 0 22px rgba(0, 229, 255, 0.5); }
+    .load-sub { margin: 0 0 22px; font-family: ui-monospace, monospace; font-size: 11px; letter-spacing: 0.1em; color: #8ea9c4; text-transform: uppercase; }
+    .load-bar-track { width: 100%; height: 10px; border-radius: 999px; background: rgba(255,255,255,0.1); border: 1px solid rgba(148,198,232,0.3); overflow: hidden; }
+    .load-bar-fill { width: 0%; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #00e5ff, #38f2b8); box-shadow: 0 0 14px rgba(0, 229, 255, 0.7); transition: width 0.22s ease-out; }
+    .load-meta { margin-top: 10px; display: flex; justify-content: space-between; align-items: center; font-family: ui-monospace, monospace; font-size: 12px; color: #c7def5; }
+    #load-pct { font-weight: 700; color: #00e5ff; }
+    .load-error { margin-top: 18px; padding: 12px 14px; border-radius: 12px; background: rgba(255, 51, 72, 0.14); border: 1px solid rgba(255, 82, 102, 0.55); display: none; }
+    .load-error.visible { display: block; }
+    .load-error p { margin: 0 0 10px; font-size: 12.5px; color: #ffd4da; line-height: 1.45; }
+    .load-retry-btn { height: 38px; padding: 0 22px; border-radius: 10px; border: 1.5px solid #00e5ff; background: rgba(0, 229, 255, 0.2); color: #ffffff; font-weight: 700; letter-spacing: 0.1em; cursor: pointer; touch-action: manipulation; }
+  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/duel.css" />
+  <script>
+    // Immediate iOS Safari pinch/gesture zoom guard + 0-100% asset loader controller
+    (function () {
+      ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (evt) {
+        window.addEventListener(evt, function (e) { e.preventDefault(); }, { passive: false });
+      });
+
+      let curPct = 0;
+      let targetPct = 8;
+      let done = false;
+      let failed = false;
+      let lastProgressAt = Date.now();
+      let tickTimer = null;
+      let stallTimer = null;
+
+      function renderLoader(pct, statusText) {
+        const fill = document.getElementById('load-bar-fill');
+        const pctEl = document.getElementById('load-pct');
+        const stEl = document.getElementById('load-status');
+        if (fill) fill.style.width = pct + '%';
+        if (pctEl) pctEl.textContent = Math.round(pct) + '%';
+        if (stEl && statusText) stEl.textContent = statusText;
+      }
+
+      function showFailure(msg) {
+        if (done) return;
+        failed = true;
+        clearInterval(tickTimer);
+        clearInterval(stallTimer);
+        const box = document.getElementById('load-error-box');
+        const txt = document.getElementById('load-error-msg');
+        if (txt && msg) txt.textContent = msg;
+        if (box) box.classList.add('visible');
+        renderLoader(curPct, 'Connection interrupted');
+      }
+
+      window.__skyLoader = {
+        setProgress: function (pct, statusText) {
+          if (done) return;
+          failed = false;
+          const box = document.getElementById('load-error-box');
+          if (box) box.classList.remove('visible');
+          targetPct = Math.max(targetPct, Math.min(100, pct));
+          curPct = Math.max(curPct, targetPct);
+          lastProgressAt = Date.now();
+          renderLoader(curPct, statusText);
+        },
+        complete: function () {
+          if (done) return;
+          done = true;
+          clearInterval(tickTimer);
+          clearInterval(stallTimer);
+          curPct = 100;
+          targetPct = 100;
+          renderLoader(100, 'Ready!');
+          setTimeout(function () {
+            document.body.classList.remove('is-loading');
+            const scr = document.getElementById('loading-screen');
+            if (scr) {
+              scr.classList.add('fade-out');
+              setTimeout(function () { scr.style.display = 'none'; }, 480);
+            }
+          }, 160);
+        },
+        fail: showFailure
+      };
+
+      window.addEventListener('offline', function () {
+        if (!done) showFailure('You appear to be offline. Reconnect and tap Retry.');
+      });
+
+      document.addEventListener('DOMContentLoaded', function () {
+        renderLoader(0, 'Connecting…');
+        const retryBtn = document.getElementById('btn-load-retry');
+        if (retryBtn) {
+          retryBtn.addEventListener('click', function () { window.location.reload(); });
+        }
+        if (navigator.onLine === false) {
+          showFailure('No internet connection detected. Check your network and retry.');
+          return;
+        }
+        // Smooth download-phase progress up to 52% while the 3D engine bundle downloads
+        tickTimer = setInterval(function () {
+          if (done || failed) return;
+          if (curPct < 52) {
+            const step = curPct < 24 ? 3.2 : (curPct < 42 ? 1.6 : 0.65);
+            curPct = Math.min(52, curPct + step);
+            renderLoader(curPct, curPct < 22 ? 'Loading assets…' : 'Downloading 3D engine…');
+          }
+        }, 140);
+
+        // Stall watchdog: if engine hasn't finished booting after 12s with no milestone update, show retry
+        stallTimer = setInterval(function () {
+          if (done || failed) return;
+          if (navigator.onLine === false) {
+            showFailure('Connection lost while loading assets. Please retry.');
+          } else if (Date.now() - lastProgressAt > 12000 && curPct < 60) {
+            showFailure('Loading is taking longer than expected. Check your connection or tap Retry.');
+          }
+        }, 1500);
+      });
+    })();
+  </script>
+</head>
+<body class="is-loading">
+  <!-- 0% TO 100% ASSET LOADING SCREEN -->
+  <section id="loading-screen" aria-live="polite" aria-label="Loading Sky Striker Ace">
+    <div class="load-card">
+      <h1 class="load-title">SKY STRIKER ACE</h1>
+      <p class="load-sub">3D Action Duel</p>
+      <div class="load-bar-track">
+        <div id="load-bar-fill" class="load-bar-fill"></div>
+      </div>
+      <div class="load-meta">
+        <span id="load-status">Initializing…</span>
+        <span id="load-pct">0%</span>
+      </div>
+      <div id="load-error-box" class="load-error" role="alert">
+        <p id="load-error-msg">Connection stalled while loading game assets. Please check your internet and retry.</p>
+        <button id="btn-load-retry" class="load-retry-btn" type="button">RETRY</button>
+      </div>
+    </div>
+  </section>
+
+  <canvas id="stage-canvas" aria-label="3D Sky Striker Duel Arena"></canvas>
+  <div id="dmg-layer" class="dmg-layer" aria-hidden="true"></div>
+
+  <!-- CLEAN MINIMAL OPENING SCREEN -->
+  <section id="menu-overlay" class="menu-overlay">
+    <button id="btn-hero-guide" class="btn-guide-corner" type="button" title="Hero Introduction & Playstyles">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm1 15h-2v-6h2zm0-8h-2V7h2z"/></svg>
+      <span>HEROES</span>
+    </button>
+
+    <button id="btn-testing-section" class="btn-testing-corner" type="button" title="Open Free-Move Testing Section">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v2h1v4.2L5.2 17.6A2 2 0 0 0 6.9 20.5h10.2a2 2 0 0 0 1.7-2.9L14 9.2V5h1V3H9zm3 7.5 3.6 6.5H8.4L12 10.5z"/></svg>
+      <span>TEST</span>
+    </button>
+
+    <div class="menu-header">
+      <h1>SKY STRIKER ACE</h1>
+    </div>
+
+    <div class="menu-dock">
+      <div class="dock-hero-bar">
+        <div class="dock-hero-title">
+          <h2 id="menu-ace-name">KAGARI · 2950 LP</h2>
+          <span id="menu-ace-role" class="dock-hero-sub">FIRE · +3% ATK every 30s (Max +10%)</span>
+        </div>
+        <div class="slot-row" role="tablist" aria-label="BO3 Lineup">
+          <button class="slot-btn active" type="button" style="--c:#ff6218"><span class="slot-lbl">R1</span><strong class="slot-ace">KAGARI</strong></button>
+          <button class="slot-btn" type="button" style="--c:#16d97a"><span class="slot-lbl">R2</span><strong class="slot-ace">HAYATE</strong></button>
+          <button class="slot-btn" type="button" style="--c:#f3f6fb"><span class="slot-lbl">R3</span><strong class="slot-ace">=ZERO</strong></button>
+        </div>
+      </div>
+
+      <div class="ace-picker" role="tablist" aria-label="Choose Hero">
+        <button class="menu-ace-btn active" data-ace="kagari" type="button" style="--c:#ff6218"><span class="f-dot"></span>KAGARI</button>
+        <button class="menu-ace-btn" data-ace="shizuku" type="button" style="--c:#1e90ff"><span class="f-dot"></span>SHIZUKU</button>
+        <button class="menu-ace-btn" data-ace="hayate" type="button" style="--c:#16d97a"><span class="f-dot"></span>HAYATE</button>
+        <button class="menu-ace-btn" data-ace="kaina" type="button" style="--c:#f5a616"><span class="f-dot"></span>KAINA</button>
+        <button class="menu-ace-btn" data-ace="zero" type="button" style="--c:#f3f6fb"><span class="f-dot"></span>=ZERO</button>
+      </div>
+
+      <div class="menu-bottom-row">
+        <div class="diff-group" role="group" aria-label="Difficulty">
+          <button class="diff-btn" data-diff="easy" type="button">EASY</button>
+          <button class="diff-btn active" data-diff="medium" type="button">MED</button>
+          <button class="diff-btn" data-diff="hard" type="button">HARD</button>
+        </div>
+        <button id="btn-start-match" class="btn-start-match" type="button">PLAY</button>
+        <button id="btn-online-lobby" class="btn-online-mode" type="button" title="Play Online 1v1 BO3 with a Friend using a Room Code">
+          <span id="menu-mp-status-dot" class="mp-dot dot-solo"></span>
+          <span id="menu-mp-status-text">ONLINE 1v1</span>
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ONLINE ROOM-CODE MULTIPLAYER LOBBY MODAL -->
+  <section id="mp-lobby-overlay" class="mp-lobby-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="mp-lobby-title">
+    <div class="mp-lobby-sheet">
+      <header class="mp-lobby-header">
+        <div>
+          <h2 id="mp-lobby-title">ONLINE 1v1 ROOM</h2>
+          <p>BO3 Sky Striker Ace Duel · Play with Friends via Room Code</p>
+        </div>
+        <button id="btn-close-mp-lobby" class="hero-guide-close" type="button" aria-label="Close Multiplayer Lobby">✕</button>
+      </header>
+
+      <div class="mp-lobby-scroll">
+        <div class="mp-status-bar" role="status" aria-live="polite">
+          <span id="mp-status-dot" class="mp-dot dot-solo"></span>
+          <span id="mp-status-text">Solo vs. AI</span>
+        </div>
+
+        <div class="mp-lineup-grid">
+          <div class="mp-lineup-card">
+            <span class="mp-lbl">YOUR BO3 LINEUP</span>
+            <strong id="mp-your-lineup">KAGARI · HAYATE · =ZERO</strong>
+          </div>
+          <div class="mp-lineup-card">
+            <span class="mp-lbl">FRIEND'S BO3 LINEUP</span>
+            <strong id="mp-peer-lineup">Waiting for friend…</strong>
+          </div>
+        </div>
+
+        <div class="mp-box">
+          <button id="btn-mp-create" class="btn-mp-create" type="button">CREATE ROOM</button>
+
+          <div id="mp-join-section">
+            <div class="mp-lbl">OR JOIN A FRIEND'S ROOM</div>
+            <div class="mp-join-row">
+              <input id="input-mp-code" type="text" maxlength="6" autocomplete="off" autocorrect="off" autocapitalize="characters" spellcheck="false" placeholder="CODE" aria-label="Room Code" />
+              <button id="btn-mp-join" class="btn-mp-join" type="button">JOIN ROOM</button>
+            </div>
+          </div>
+
+          <div id="mp-room-panel" class="hidden">
+            <div class="mp-code-box">
+              <span class="mp-lbl">ROOM CODE</span>
+              <div id="mp-room-code">-----</div>
+            </div>
+            <p id="mp-role-note">Share the Room Code or Invite Link with your friend…</p>
+            <div class="mp-room-actions">
+              <button id="btn-mp-copy-invite" class="btn-mp-copy" type="button">COPY INVITE LINK</button>
+              <button id="btn-mp-leave" class="btn-mp-leave" type="button">LEAVE</button>
+            </div>
+            <button id="btn-mp-start-match" class="btn-mp-start" type="button" disabled>WAITING FOR FRIEND…</button>
+          </div>
+        </div>
+
+        <div id="mp-lobby-error" class="mp-error hidden" role="alert"></div>
+
+        <button id="btn-mp-play-solo" class="btn-mp-solo" type="button">PLAY SOLO VS. AI</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- HERO INTRODUCTION MODAL (Scrollable pan-y panel for Mobile & iPad) -->
+  <section id="hero-guide-overlay" class="hero-guide-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="hero-guide-title">
+    <div class="hero-guide-sheet">
+      <header class="hero-guide-header">
+        <div>
+          <h2 id="hero-guide-title">HERO INTRODUCTION</h2>
+          <p>5 Sky Striker Aces · Characteristics &amp; Playstyles</p>
+        </div>
+        <button id="btn-close-hero-guide" class="hero-guide-close" type="button" aria-label="Close Hero Introduction">✕</button>
+      </header>
+
+      <div class="hero-guide-scroll">
+        <article class="hg-card" style="--c:#ff6218">
+          <div class="hg-top">
+            <div class="hg-title-wrap">
+              <span class="hg-badge">FIRE · SWORD</span>
+              <h3>KAGARI</h3>
+            </div>
+            <div class="hg-lp">2950 LP</div>
+          </div>
+          <p class="hg-desc">Aggressive fire-winged diver built to brawl and scale. Strong sustained katana pressure with a high-damage armored charge dive.</p>
+          <ul class="hg-list">
+            <li><strong>Passive · Ignition Ramp:</strong> Gains +3% ATK every 30s (up to +10%).</li>
+            <li><strong>Main Attack:</strong> 3-hit blazing katana combo with 3D sword fan aiming.</li>
+            <li><strong>Skill · Afterburners!:</strong> 1.0s charge with -80% damage taken, then launches a blazing 3D phoenix dive with heavy pushback.</li>
+          </ul>
+          <button class="hg-select-btn" data-guide-ace="kagari" type="button">SELECT KAGARI</button>
+        </article>
+
+        <article class="hg-card" style="--c:#38e8ff">
+          <div class="hg-top">
+            <div class="hg-title-wrap">
+              <span class="hg-badge">WATER · RAILGUN</span>
+              <h3>SHIZUKU</h3>
+            </div>
+            <div class="hg-lp">3100 LP</div>
+          </div>
+          <p class="hg-desc">Long-range electromagnetic artillery specialist. Excels at zoning flyers and grounded foes with explosive railgun blasts and defensive shielding.</p>
+          <ul class="hg-list">
+            <li><strong>Passive · Aqua Barrier:</strong> Crystal hex shield reduces the 1st incoming hit by 30% (recharges every 30s).</li>
+            <li><strong>Main Attack:</strong> Fast 3D electromagnetic railgun blasts (Hits 1 &amp; 3) with wide explosion splash + close Aegis palm (Hit 2).</li>
+            <li><strong>Skill · X-002 Aegis Fortress:</strong> Fires 3 separately aimable 3D hex laser beams.</li>
+          </ul>
+          <button class="hg-select-btn" data-guide-ace="shizuku" type="button">SELECT SHIZUKU</button>
+        </article>
+
+        <article class="hg-card" style="--c:#16d97a">
+          <div class="hg-top">
+            <div class="hg-title-wrap">
+              <span class="hg-badge">WIND · TWIN SWORDS</span>
+              <h3>HAYATE</h3>
+            </div>
+            <div class="hg-lp">2900 LP</div>
+          </div>
+          <p class="hg-desc">High-mobility wind assassin who outmaneuvers rivals in the air and on the ground, weaving fast twin-blade flurries between evasive dashes.</p>
+          <ul class="hg-list">
+            <li><strong>Passive · Tailwind Stride:</strong> Permanent +15% faster movement, flight, and dash speed.</li>
+            <li><strong>Main Attack:</strong> Rapid twin gale-blade combo with wide 3D sword fan aiming.</li>
+            <li><strong>Skill · Vector Blast:</strong> Charges the mega-cannon, then fires 3 separately aimable 3D energy waves.</li>
+          </ul>
+          <button class="hg-select-btn" data-guide-ace="hayate" type="button">SELECT HAYATE</button>
+        </article>
+
+        <article class="hg-card" style="--c:#f5a616">
+          <div class="hg-top">
+            <div class="hg-title-wrap">
+              <span class="hg-badge">EARTH · 4 MECHA ARMS</span>
+              <h3>KAINA</h3>
+            </div>
+            <div class="hg-lp">3450 LP</div>
+          </div>
+          <p class="hg-desc">Durable frontline tank equipped with four heavy mechanical arms. Outlasts opponents through steady regeneration and locks them down with seismic chains.</p>
+          <ul class="hg-list">
+            <li><strong>Passive · Aegis Repair:</strong> Continuously heals 10% of Max LP over 20 seconds.</li>
+            <li><strong>Main Attack:</strong> Heavy quad mecha-arm shockwave punches &amp; AoE ground slam.</li>
+            <li><strong>Skill · Seismic Bastion:</strong> Massive 5.6m golden cage slam that chains and stuns rivals for 3.5 seconds.</li>
+          </ul>
+          <button class="hg-select-btn" data-guide-ace="kaina" type="button">SELECT KAINA</button>
+        </article>
+
+        <article class="hg-card" style="--c:#f3f6fb">
+          <div class="hg-top">
+            <div class="hg-title-wrap">
+              <span class="hg-badge">LIGHT · CRIMSON SWORD</span>
+              <h3>=ZERO</h3>
+            </div>
+            <div class="hg-lp">2600 LP</div>
+          </div>
+          <p class="hg-desc">High-risk, high-reward glass carry with the longest blade reach. Becomes lethal at low LP and turns fights around with an invulnerable split assault.</p>
+          <ul class="hg-list">
+            <li><strong>Passive · Zero Overdrive:</strong> Gains +30% ATK whenever LP drops to or below 25%.</li>
+            <li><strong>Main Attack:</strong> Long-reach crimson sword &amp; funnel combo with 3D sword fan aiming.</li>
+            <li><strong>Skill · Zero Split:</strong> Invulnerable during the entire skill—divides into Raye &amp; Roze for a 3-hit assault, then merges in mid-air.</li>
+          </ul>
+          <button class="hg-select-btn" data-guide-ace="zero" type="button">SELECT =ZERO</button>
+        </article>
+
+        <div class="hg-tips">
+          <h4>COMBAT TECHNIQUES</h4>
+          <p><strong>Sword Aim Fan:</strong> Hold &amp; drag Attack on Kagari, Hayate, or =Zero to preview direct center (100%) and flanking wedge (50%) zones.</p>
+          <p><strong>Weapon Clash:</strong> Colliding close-range swings simultaneously cancels damage for both players (BLOCKED!).</p>
+          <p><strong>Dash Combos:</strong> Press Dash + Attack (or Dash + Fly) together—or chain mid-animation—for Blitz Strike &amp; Aero Boost.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5-SECOND PLAYER VS RIVAL STARTING SCREEN -->
+  <section id="vs-intro" class="vs-intro hidden">
+    <div class="vs-header">
+      <span id="intro-round-tag" class="vs-tag">BO3 · ROUND 1 OF 3 (SCORE 0–0)</span>
+      <button id="btn-skip-intro" class="btn-skip" type="button">SKIP</button>
+    </div>
+
+    <div class="vs-cards">
+      <div class="fighter-card card-player">
+        <span class="side-label">PLAYER</span>
+        <h2 id="intro-p-name">KAGARI</h2>
+        <p id="intro-p-sub">Sky Striker Ace - Kagari · 2950 LP</p>
+      </div>
+
+      <div class="vs-emblem">
+        <span>VS</span>
+        <strong id="intro-count">5</strong>
+      </div>
+
+      <div class="fighter-card card-rival">
+        <span class="side-label">RIVAL</span>
+        <h2 id="intro-r-name">=ZERO</h2>
+        <p id="intro-r-sub">Sky Striker Ace = Zero · MEDIUM</p>
+      </div>
+    </div>
+
+    <div class="vs-bar-track">
+      <div id="intro-progress" class="vs-bar-fill"></div>
+    </div>
+  </section>
+
+  <!-- BIG "START!" SLAM BANNER -->
+  <div id="start-banner" class="start-banner hidden" aria-live="assertive">
+    <span>START!</span>
+  </div>
+
+  <!-- ACTIVE MOVE / STATUS BANNER -->
+  <div id="move-banner" class="move-banner" aria-live="polite"></div>
+  <div id="aim-hint" class="aim-hint" aria-live="polite">DRAG TO AIM · RELEASE TO FIRE</div>
+
+  <!-- IN-DUEL HUD & TOUCH CONTROLS -->
+  <div id="duel-hud" class="duel-hud hidden">
+    <!-- Top LP, BO3 Score & Passive Bars -->
+    <header class="hud-top">
+      <div class="hp-panel hp-player">
+        <div class="hp-head">
+          <span id="p-name">KAGARI</span>
+          <strong id="p-hp-text">2950 LP</strong>
+        </div>
+        <div class="hp-track"><div id="p-hp-fill" class="hp-fill"></div></div>
+        <div class="hp-sub-row">
+          <div id="p-passive" class="hp-passive">ATK +0.0% / 10%</div>
+          <div class="bo3-pips" aria-label="Player Round Wins">
+            <span class="pip p-pip"></span><span class="pip p-pip"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div id="round-badge" class="round-badge">BO3 · R1</div>
+        <div id="match-timer" class="match-timer">00:00</div>
+        <div class="hud-mini-tools">
+          <button id="btn-lock-cam" class="mini-btn active" type="button">LOCK ON</button>
+          <button id="btn-to-menu" class="mini-btn" type="button">MENU</button>
+        </div>
+        <div id="hud-mp-pill" class="hud-mp-pill hidden" aria-live="polite">
+          <span id="hud-mp-dot" class="mp-dot dot-ok"></span>
+          <span id="hud-mp-text">1v1 · ONLINE</span>
+        </div>
+      </div>
+
+      <div class="hp-panel hp-rival">
+        <div class="hp-head">
+          <strong id="r-hp-text">3000 LP</strong>
+          <span id="r-name">RIVAL · =ZERO</span>
+        </div>
+        <div class="hp-track"><div id="r-hp-fill" class="hp-fill hp-fill-rival"></div></div>
+        <div class="hp-sub-row">
+          <div class="bo3-pips" aria-label="Rival Round Wins">
+            <span class="pip r-pip"></span><span class="pip r-pip"></span>
+          </div>
+          <div class="r-meta-right">
+            <span id="r-skill-charge" class="r-skill-tag">SKILL 0/8</span>
+            <span id="r-passive" class="hp-passive hp-passive-r">+30% ATK AT ≤25% LP</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- FREE-MOVE TESTING SECTION TOOLBAR (Only shown in Testing Section, hidden in matches) -->
+    <div id="test-toolbar" class="test-toolbar hidden" aria-label="Testing Section Controls">
+      <div class="test-row">
+        <div class="test-ace-strip" role="tablist" aria-label="Switch Hero">
+          <button class="test-ace-btn active" data-ace="kagari" type="button" style="--c:#ff6218">KAGARI</button>
+          <button class="test-ace-btn" data-ace="shizuku" type="button" style="--c:#1e90ff">SHIZUKU</button>
+          <button class="test-ace-btn" data-ace="hayate" type="button" style="--c:#16d97a">HAYATE</button>
+          <button class="test-ace-btn" data-ace="kaina" type="button" style="--c:#f5a616">KAINA</button>
+          <button class="test-ace-btn" data-ace="zero" type="button" style="--c:#f3f6fb">=ZERO</button>
+        </div>
+        <span id="test-dist-readout" class="test-dist">DIST 14.5m</span>
+      </div>
+      <div class="test-row test-actions">
+        <button id="btn-test-skill" class="test-act-btn accent" type="button">FULL SKILL</button>
+        <button id="btn-test-hit" class="test-act-btn" type="button">TEST HIT</button>
+        <button id="btn-test-ai" class="test-act-btn" type="button">RIVAL: DUMMY</button>
+        <button id="btn-test-swap-rival" class="test-act-btn" type="button">SWAP RIVAL</button>
+        <button id="btn-test-reset" class="test-act-btn" type="button">RESET</button>
+        <button id="btn-test-exit" class="test-act-btn danger" type="button">EXIT</button>
+      </div>
+    </div>
+
+    <!-- Left Virtual Move Joystick -->
+    <div id="joy-zone" class="joy-zone" aria-label="Move Joystick">
+      <div class="joy-base">
+        <div id="joy-stick" class="joy-stick"></div>
+      </div>
+      <span class="joy-label">MOVE</span>
+    </div>
+
+    <!-- Right Clean 4-Button Action Cluster (Hold ATTACK / SKILL to Aim!) -->
+    <div class="combat-pad">
+      <button id="btn-fly" class="pad-btn pad-fly" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 18c-3-4-7-5-10-4 2-5 6-8 10-7 4-1 8 2 10 7-3-1-7 0-10 4zm0-9l2-5-2 1-2-1 2 5z"/></svg>
+        <span id="fly-fuel-label">5.0s</span>
+        <div class="skill-mini-track"><div id="fly-fuel-bar" class="skill-mini-fill" style="width:100%"></div></div>
+      </button>
+      <button id="btn-dodge" class="pad-btn pad-dodge" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h9l-3-3 1.5-1.5L17 13l-5.5 5.5L10 17l3-3H4v-2zm13-5h3v10h-3V7z"/></svg>
+        <span id="dodge-cd-label">DASH</span>
+        <div class="skill-mini-track"><div id="dodge-cd-bar" class="skill-mini-fill" style="width:100%"></div></div>
+      </button>
+      <button id="btn-skill" class="pad-btn pad-skill on-cd" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l2.6 6.8L22 10l-5.5 4.4L18.2 22 12 17.8 5.8 22l1.7-7.6L2 10l7.4-1.2L12 2z"/></svg>
+        <span id="skill-charge-label">0/8</span>
+        <div class="skill-mini-track"><div id="skill-charge-bar" class="skill-mini-fill"></div></div>
+      </button>
+      <button id="btn-attack" class="pad-btn pad-attack" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 3.5l-2 7-4 4 2.5 2.5-1.5 1.5-2.5-2.5-3.5 3.5-2-2 3.5-3.5-2.5-2.5L10 10l2.5 2.5 4-4 4-5z"/></svg>
+        <span>ATTACK</span>
+        <small>HOLD: AIM</small>
+      </button>
+    </div>
+  </div>
+
+  <!-- BO3 MATCH VICTORY / DEFEAT RESULT SCREEN -->
+  <section id="result-overlay" class="result-overlay hidden">
+    <div class="result-card">
+      <h2 id="result-title">BO3 VICTORY!</h2>
+      <p id="result-sub">You won the Best-of-3 Duel</p>
+      <div class="result-stats">
+        <div><span>BO3 SCORE</span><strong id="result-score">2 – 0</strong></div>
+        <div><span>TOTAL DMG</span><strong id="result-dmg">6000 LP</strong></div>
+        <div><span>TIME</span><strong id="result-time">01:42</strong></div>
+      </div>
+      <div class="result-actions">
+        <button id="btn-rematch" class="btn-start-match" type="button">REMATCH</button>
+        <button id="btn-change-ace" class="btn-secondary" type="button">CHANGE LINEUP</button>
+      </div>
+    </div>
+  </section>
+
+  <script type="module" src="/game.bundle.js" onerror="window.__skyLoader && window.__skyLoader.fail('Failed to download game assets. Please check your connection and tap Retry.')"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "sky-striker-bo3-duel",
+  "version": "1.0.0",
+  "description": "Sky Striker Ace — BO3 3D Action Duel (Kagari, Shizuku, Hayate, Kaina, =Zero) with Room-Code Online 1v1 Multiplayer & Solo vs. AI",
+  "main": "server.js",
+  "scripts": {
+    "build": "esbuild src/striker/duel.js --bundle --minify --format=esm --target=es2020 --outfile=public/game.bundle.js",
+    "start": "node server.js",
+    "dev": "npm run build && node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.24.2",
+    "three": "^0.172.0"
+  }
+}
